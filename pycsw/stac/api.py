@@ -419,6 +419,12 @@ class STACAPI(API):
         :returns: tuple of headers, status code, content
         """
 
+        print("HEADERS", headers_)
+        print("ARGS", args)
+        print("JPD", json_post_data)
+
+        cql_ops_list = []
+
         if collection not in self.get_all_collections():
             msg = 'Invalid collection'
             LOGGER.exception(msg)
@@ -430,32 +436,94 @@ class STACAPI(API):
             LOGGER.debug('Empty JSON payload')
             json_post_data = {}
 
-        if 'filter' in json_post_data:
-            LOGGER.debug('Detected filter query parameter')
-            json_post_data = json_post_data.pop('filter')
-
         if 'bbox' in json_post_data:
             LOGGER.debug('Detected bbox query parameter')
-            bbox_ = json_post_data.pop('bbox')
-            bbox_ = ','.join([str(b) for b in bbox_])
-            args['bbox'] = bbox_
+
+            cql_ops_list.append({
+               'op': 's_intersects',
+               'args': [
+                   {'property': 'geometry'},
+                   {'bbox': json_post_data.pop('bbox')}
+               ]}
+            )
+
+        if 'datetime' in json_post_data:
+            if '/' not in json_post_data['datetime']:
+                print("IN")
+                cql_ops_list.append({
+                    'op': '=',
+                    'args': [{'property': 'date'}, json_post_data.pop('datetime')]
+                })
+                print("QQ",cql_ops_list)
+            else:
+                print("IN2")
+                begin, end = json_post_data['datetime'].split('/')
+                if begin != '..':
+                    cql_ops_list.append({
+                        'op': '>=',
+                        'args': [{'property': 'time_begin'}, begin]
+                    })
+                if end != '..':
+                    cql_ops_list.append({
+                        'op': '>=',
+                        'args': [{'property': 'time_end'}, end]
+                    })
+
+        if 'collections' in json_post_data:
+            cql_ops_list.append({
+               'op': 'in',
+               'args': [
+                   {'property': 'parentidentifier'},
+                   json_post_data.pop('collections')
+               ]}
+            )
 
         if 'limit' in json_post_data:
             LOGGER.debug('Detected limit query parameter')
             args['limit'] = json_post_data.pop('limit')
 
         if 'collections' in json_post_data:
-            LOGGER.debug('Detected limit query parameter')
-            args['collections'] = ','.join(json_post_data.pop('collections'))
+            LOGGER.debug('Detected collections query parameter')
+            cql_ops_list.append({
+               'op': 'in',
+               'args': [
+                   {'property': 'parentidentifier'},
+                   json_post_data.pop('collections')
+               ]}
+            )
 
         if 'ids' in json_post_data:
             LOGGER.debug('Detected ids query parameter')
-            args['ids'] = ','.join(json_post_data.pop('ids'))
+            cql_ops_list.append({
+                'op': 'in',
+                'args': [{'property': 'identifier'}, json_post_data.pop('ids')]
+            })
 
         if 'intersects' in json_post_data:
             LOGGER.debug('Detected intersects query parameter')
             # TODO
 
+        print("iJPD22222", json_post_data)
+        if 'filter' in json_post_data:
+            LOGGER.debug('Detected filter query parameter')
+            json_post_data = json_post_data.pop('filter')
+
+        print("JPD22222", json_post_data)
+        if json_post_data.get('op') in ['and', 'or']:
+            print("1")
+            json_post_data['args'] += cql_ops_list
+        elif json_post_data != {}:
+            print("2")
+            json_post_data['op'] = 'and'
+            args_ = json_post_data.pop('args')
+            json_post_data['args'] = cql_ops_list + args_
+        elif len(cql_ops_list) > 1:
+            json_post_data['op'] = 'and'
+            json_post_data['args'] = cql_ops_list
+        elif cql_ops_list == 1:
+            json_post_data = cql_ops_list[0]
+
+        print("SSSS", json_post_data, args)
         headers, status, response = super().items(headers_, json_post_data, args, collection)
 
         response = json.loads(response)
